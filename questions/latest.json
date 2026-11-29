@@ -1,22 +1,21 @@
 {
-  "question": "请设计一个团队任务管理应用的核心任务流转功能：成员可以创建任务、分配负责人、修改状态（待办/进行中/已完成）。要求说明前后端接口、数据库表结构，并处理多人同时修改同一任务状态时的数据一致性与幂等性。",
+  "question": "某电商订单表 orders(order_id, user_id, order_time, amount, status) 每天新增约5000万行，需要按 user_id 计算每个用户最近一次有效订单（status=paid）的金额，并支持按最近下单时间范围查询。请给出一种在数据仓库中高效实现的方案，并说明表设计、分区、增量更新和查询优化思路。",
   "type": "系统设计",
   "difficulty": "中等",
   "tags": [
-    "全栈设计",
-    "REST API",
-    "数据库设计",
-    "并发控制",
-    "幂等性"
+    "数据仓库",
+    "分区表",
+    "增量更新",
+    "SQL优化"
   ],
   "breakdown": {
-    "focus": "考察全栈方案拆解能力：从接口契约、数据模型到并发一致性和异常处理；同时关注权限校验、状态机约束和幂等设计。",
-    "framework": "1. 明确需求边界和角色权限；2. 设计数据库表结构与索引；3. 约定 REST API 与错误码；4. 设计状态机、并发控制和幂等方案；5. 说明前端交互、冲突处理和异常回滚。",
-    "example": "首先明确任务状态只能按待办→进行中→已完成流转，创建者和负责人可操作，管理员可管理全部任务。数据库设计 tasks 表：id、title、description、status、assignee_id、creator_id、version、request_id、created_at、updated_at；索引 assignee_id 和 status 组合，便于列表查询。审计表 task_logs 记录 task_id、from_status、to_status、operator_id、request_id、created_at。接口设计：POST /api/tasks 创建任务，请求体含 title、assignee_id 和幂等键 request_id；GET /api/tasks?assignee_id=&status= 查询任务；PATCH /api/tasks/{id}/status 修改状态，请求体含 target_status、version、request_id。服务端先校验权限和状态机，再在事务中执行更新：update tasks set status=?, version=version+1, updated_at=now() where id=? and version=? and status=?；如果影响行数为 0，则返回 409 冲突或 422 非法状态流转。幂等性通过 request_id 唯一索引或幂等记录表保证，重复请求直接返回首次结果。创建任务也需幂等，可用 request_id 做唯一约束。前端在提交时禁用按钮并展示 loading，携带当前 version；收到 409 后提示任务已被他人修改，拉取最新数据并让用户确认后重试；收到网络错误时不要盲目重试。审计日志与任务更新放在同一事务，后续可通过事件表或消息队列发送通知。",
-    "pitfalls": "只讲 CRUD 不讨论多人同时修改状态时的并发冲突；忽略权限校验和状态机约束，允许任意状态跳转；前端只做乐观更新但不处理 409 冲突和失败回滚。",
-    "followup": "如果同一任务状态更新非常频繁，乐观锁冲突严重，你会如何优化？如何保证创建任务接口在客户端重复提交时的幂等性？状态流转需要记录操作历史和通知，如何设计事件或消息机制？"
+    "focus": "考察数据仓库分层建模能力、分区与增量更新设计、海量数据下去重取最新的SQL实现与查询性能优化思路。",
+    "framework": "1. 明确数据量、更新频率、迟到数据和查询模式；2. 设计ODS/DWD/DWS分层及订单明细表、用户最近有效订单表；3. 选择分区、存储格式、排序键或索引；4. 用窗口函数或增量合并实现每个用户最近一次有效订单；5. 补充数据质量校验、幂等重跑和查询优化方案。",
+    "example": "可以将方案分为明细层和汇总层。ODS按dt分区存储原始订单，DWD对订单做清洗并保留order_id、user_id、order_time、amount、status、dt等字段，按order_time或dt分区，采用列式存储。DWS建设用户最近有效订单表，字段包括user_id、last_paid_order_id、last_paid_time、last_paid_amount、update_time，user_id作为唯一键。初始化时从DWD过滤status=paid，使用row_number() over(partition by user_id order by order_time desc, order_id desc)取rn=1，得到每个用户最新有效订单并写入DWS。每日增量时只处理T-1新增及状态变更订单，同样取每个用户最新有效记录，与DWS按last_paid_time比较后通过MERGE或覆盖分区方式upsert，保证幂等。对于按最近下单时间范围查询，可在DWS的last_paid_time上建立排序键、Z-order或索引，必要时建设ADS服务表按last_paid_time分区或使用ClickHouse/Doris等OLAP引擎加速。还要处理迟到数据、退款导致状态回撤、重复订单和小文件问题，并通过全量与增量对比、唯一键校验和金额汇总校验保证质量。",
+    "pitfalls": "直接对全量订单表按user_id做group by取最大时间，数据量大时扫描和shuffle成本高；只处理新增paid订单而忽略迟到数据和状态从paid变为refunded的回撤；分区和存储设计只考虑写入，未考虑按最近下单时间范围查询和用户维度查询的性能。",
+    "followup": "如果订单状态会从paid变为refunded，如何修正用户最近有效订单？如何保证每日增量任务的幂等性和可重跑？如果该查询QPS很高，如何做服务化或选择合适的OLAP引擎？"
   },
-  "date": "2026-11-28",
-  "role": "全栈工程师",
+  "date": "2026-11-29",
+  "role": "数据工程师",
   "practice_url": "https://github.com/donnemartin/system-design-primer"
 }

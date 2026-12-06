@@ -1,0 +1,21 @@
+{
+  "question": "订单表数据量达到数千万，用户按创建时间倒序分页查询自己的订单，现有 SQL 使用 LIMIT offset, size，翻到较深页时明显变慢。请分析原因并给出优化方案；如果业务还要求支持按订单状态筛选，你会如何设计索引和查询？",
+  "type": "数据库",
+  "difficulty": "中等",
+  "tags": [
+    "深分页",
+    "索引优化",
+    "订单查询",
+    "SQL性能"
+  ],
+  "breakdown": {
+    "focus": "考察候选人对 LIMIT offset 深分页执行机制和性能瓶颈的理解；考察组合索引设计、覆盖索引、延迟关联、游标分页等优化手段；考察在状态筛选等真实业务条件下如何权衡查询性能与业务需求。",
+    "framework": "第一步，明确查询模式、数据分布和翻页深度，确认是否必须支持随机跳页；第二步，通过 EXPLAIN 分析执行计划，判断是否走索引、是否回表、是否产生大量无效扫描和排序；第三步，给出核心优化方案，包括游标分页、延迟关联、覆盖索引和业务限制；第四步，针对状态筛选设计组合索引，如 user_id、status、create_time、id 的顺序，并考虑状态区分度；第五步，说明验证方式、边界条件和后续扩展，如归档、分区、分库分表或搜索引擎。",
+    "example": "深分页慢的核心原因是 LIMIT offset, size 并不会直接跳过前 offset 行，数据库通常仍需按排序顺序扫描并丢弃前面的记录，offset 越大，无效扫描和回表成本越高，同时排序和随机 IO 也会放大开销。对于按用户查询订单的场景，可以先建立组合索引，例如 user_id, create_time, id，查询时使用游标分页：where user_id = ? and create_time < ? or create_time = ? and id < ? order by create_time desc, id desc limit ?。这样每次从上一页最后一条记录继续扫描，避免大 offset。如果必须支持跳页，可以采用延迟关联：先用覆盖索引查出目标页的主键，例如 select id from orders where user_id = ? order by create_time desc, id desc limit offset, size，再通过主键关联回表获取详情，减少随机回表。若还要按状态筛选，可设计组合索引 user_id, status, create_time, id，查询条件保持 user_id 和 status 等值匹配，再按 create_time、id 排序；如果状态区分度低，不应单独为 status 建索引，而应让 user_id 作为前导列。对于极深页，还可以限制最大翻页数、提供按时间范围筛选，或采用归档表、分区、ES 等方案。最终要通过 EXPLAIN、慢查询日志和压测验证索引是否被使用、扫描行数和回表次数是否下降。",
+    "pitfalls": "只给 create_time 加索引，忽略 user_id 维度和排序字段，导致索引无法有效支撑查询；继续使用大 offset 但只做简单索引优化，没有解决无效扫描和回表问题；为低区分度的 status 单独建索引，或组合索引字段顺序不合理，导致优化器无法有效利用索引；不通过 EXPLAIN 和压测验证，凭经验判断优化效果。",
+    "followup": "如果产品要求支持随机跳页和显示总页数，游标分页如何兼容？当订单状态枚举较多且存在多条件组合筛选时，如何设计索引或查询策略？订单数据继续增长到百亿级时，你会如何做归档、分区或分库分表？"
+  },
+  "date": "2026-12-06",
+  "role": "后端工程师",
+  "practice_url": "https://sqlzoo.net/"
+}

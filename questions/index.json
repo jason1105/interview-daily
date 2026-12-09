@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-09",
+    "role": "数据工程师",
+    "question": "有一张订单表 orders(user_id, order_id, order_time, amount, status)，status 包含 paid/refu…",
+    "type": "数据库",
+    "difficulty": "中等"
+  },
+  {
     "date": "2026-12-08",
     "role": "全栈工程师",
     "question": "请设计一个面向中小团队的多租户任务管理 SaaS 的核心任务列表模块：支持按状态、负责人、关键词筛选，分页排序，并保证不同租户数据隔离。请说明前端交互、后端 A…",

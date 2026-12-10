@@ -1,21 +1,21 @@
 {
-  "question": "有一张订单表 orders(user_id, order_id, order_time, amount, status)，status 包含 paid/refunded 等状态，且同一订单可能存在重复记录。请写 SQL 计算每个支付成功用户的首单金额、最近一次支付成功订单金额、截至最近一次支付成功订单的累计金额，以及首单与最近订单的间隔天数。",
-  "type": "数据库",
+  "question": "模型在离线验证集上AUC为0.85，但上线后线上AUC约为0.72。请描述你会如何系统排查原因，并给出至少三类可落地的改进措施。",
+  "type": "系统设计",
   "difficulty": "中等",
   "tags": [
-    "SQL",
-    "窗口函数",
-    "去重",
-    "数据仓库"
+    "模型监控",
+    "数据漂移",
+    "特征一致性",
+    "线上评估"
   ],
   "breakdown": {
-    "focus": "考察 SQL 窗口函数与分组聚合能力；考察重复数据识别和去重策略；考察对业务口径（支付成功、首单、最近一单、累计口径）的澄清和实现。",
-    "framework": "1. 明确业务口径和表粒度：确认支付成功状态、首单定义、最近单定义、金额是否含退款。2. 先过滤有效状态并按订单去重，避免同一订单重复记录导致金额重复。3. 用窗口函数标记用户首单/最近单，并按时间排序计算累计金额。4. 通过条件聚合输出首单金额、最近单金额、最近单时累计金额和间隔天数。5. 解释边界条件并用小样本数据验证结果。",
-    "example": "先明确口径：只统计 status='paid' 的支付成功订单；同一 order_id 若存在重复，按 order_time 最新保留一条；首单和最近单均指支付成功订单；累计金额截至最近一次支付成功订单。SQL 如下：\nWITH paid_dedup AS (\n  SELECT user_id, order_id, order_time, amount\n  FROM (\n    SELECT user_id, order_id, order_time, amount,\n           ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY order_time DESC) AS rn\n    FROM orders\n    WHERE status = 'paid'\n  ) t\n  WHERE rn = 1\n),\nranked AS (\n  SELECT user_id, order_id, order_time, amount,\n         ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY order_time ASC, order_id ASC) AS rn_first,\n         ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY order_time DESC, order_id DESC) AS rn_last,\n         SUM(amount) OVER (PARTITION BY user_id ORDER BY order_time ASC, order_id ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cum_amount\n  FROM paid_dedup\n)\nSELECT user_id,\n       MAX(CASE WHEN rn_first = 1 THEN amount END) AS first_amount,\n       MAX(CASE WHEN rn_last = 1 THEN amount END) AS last_amount,\n       MAX(CASE WHEN rn_last = 1 THEN cum_amount END) AS cum_amount_to_last,\n       DATEDIFF(MAX(CASE WHEN rn_last = 1 THEN order_time END),\n                MAX(CASE WHEN rn_first = 1 THEN order_time END)) AS days_between\nFROM ranked\nGROUP BY user_id;\n解释：paid_dedup 按 order_id 去重；ranked 按用户时间正序和倒序标记首单与最近单，并用累计窗口得到截至当前订单的累计金额；最后条件聚合把首单金额、最近单金额和最近单时的累计金额取出来，DATEDIFF 计算间隔天数。实际生产中还需确认时区、金额精度、退款冲正和迟到数据。",
-    "pitfalls": "1. 未先过滤支付成功状态或未按订单去重，导致金额重复统计和口径错误。2. 首单与最近单分开查询再 JOIN，忽略同一时间订单排序、空值和重复记录的影响。3. 累计金额窗口未限定 ROWS 或排序字段不唯一，导致累计结果不稳定。",
-    "followup": "1. 如果同一订单存在多次支付、退款冲正或部分退款，应如何调整统计口径？2. 如果订单表按天分区且数据量很大，如何优化 SQL 并利用分区裁剪？3. 如何设计校验 SQL 或抽样比对方案，验证首单、最近单和累计金额的准确性？"
+    "focus": "考察候选人对离线与线上指标差异的系统化排查能力；是否理解数据分布漂移、特征在线离线一致性、评估口径和服务链路；以及能否设计验证实验和长期监控方案。",
+    "framework": "第一步，确认评估口径：核对离线验证集构造、正负样本定义、时间窗口、去重逻辑和线上AUC统计方式是否一致。第二步，排查数据问题：检查训练与线上样本的分布差异、时间穿越、标签延迟、样本选择偏差和特征覆盖率。第三步，排查特征一致性和服务链路：对比在线离线特征计算逻辑、特征版本、缺失值处理和模型输入。第四步，分层定位问题：按用户群体、时间、渠道、特征分桶和预测分数段分析差异。第五步，制定改进措施：包括修正特征管道、增加漂移监控、做在线A/B实验、重训或校准模型，并建立持续监控与回滚机制。",
+    "example": "我会先确认离线AUC和线上AUC是否在同一个评估口径下计算，包括样本定义、时间窗口、去重规则、标签获取方式和AUC计算脚本，避免把口径差异误判为模型问题。然后对比训练、验证和线上流量的特征分布，重点检查时间穿越、标签延迟、样本选择偏差以及新用户或新渠道带来的分布漂移。接着做特征在线离线一致性校验，用同一批请求同时落在线特征和离线回放特征，逐字段比对计算逻辑、版本、缺失值填充和默认值。随后按时间、渠道、用户分层、特征分桶和预测分数段拆解线上效果，判断问题集中在特定群体还是全局。改进措施上，第一，修复不一致的特征管道并补充特征监控与告警；第二，针对数据漂移建立定期重训和模型校准机制；第三，设计小流量在线A/B实验验证新模型或新特征，并设置回滚阈值。最后持续跟踪线上AUC、CTR、校准误差和关键业务指标，形成监控闭环。",
+    "pitfalls": "一是直接重新训练模型或调参，没有先确认评估口径和数据问题；二是只比较整体AUC，忽略分渠道、分用户群和分数段的差异；三是没有检查特征在线离线一致性，导致根因被掩盖。",
+    "followup": "如何设计数据漂移和特征异常监控？在线离线特征不一致如何做自动化校验？如果线上AUC下降但业务指标不变，你会如何判断是否需要优化模型？"
   },
-  "date": "2026-12-09",
-  "role": "数据工程师",
-  "practice_url": "https://sqlzoo.net/"
+  "date": "2026-12-10",
+  "role": "机器学习工程师",
+  "practice_url": "https://github.com/donnemartin/system-design-primer"
 }

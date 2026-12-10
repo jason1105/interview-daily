@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-10",
+    "role": "机器学习工程师",
+    "question": "模型在离线验证集上AUC为0.85，但上线后线上AUC约为0.72。请描述你会如何系统排查原因，并给出至少三类可落地的改进措施。",
+    "type": "系统设计",
+    "difficulty": "中等"
+  },
+  {
     "date": "2026-12-09",
     "role": "数据工程师",
     "question": "有一张订单表 orders(user_id, order_id, order_time, amount, status)，status 包含 paid/refu…",

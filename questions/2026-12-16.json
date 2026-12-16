@@ -1,0 +1,23 @@
+{
+  "question": "线上订单表数据量已增长到 5000 万行，业务反馈查询 `SELECT * FROM orders WHERE user_id = ? AND status = 1 ORDER BY created_at DESC LIMIT 20` 从 50ms 退化到 3s。请分析这条 SQL 变慢的原因，并给出你的排查思路和优化方案；同时说明你会如何设计这条查询对应的联合索引。",
+  "type": "数据库",
+  "difficulty": "中等",
+  "tags": [
+    "MySQL",
+    "InnoDB",
+    "索引优化",
+    "慢SQL排查",
+    "联合索引",
+    "深分页"
+  ],
+  "breakdown": {
+    "focus": "1. 是否掌握通过 EXPLAIN、慢查询日志和执行计划定位瓶颈（全表扫描、回表、filesort、深分页）；2. 是否能正确设计联合索引（最左前缀、等值列在前、排序列在后、区分度与覆盖索引）；3. 是否理解单表数据量增长带来的页分裂、缓冲池命中率下降等系统性问题，并能提出分页、归档、读写分离等架构级方案。",
+    "framework": "第一步：先明确问题边界——确认慢查询日志、CPU/IO 指标、数据分布（该 user_id 下订单量是否倾斜）、statistics 信息与数据量变化趋势，判断是否单条 SQL 问题还是整体容量问题。第二步：用 EXPLAIN 分析执行计划，重点关注 type（ALL/index/ref/range）、key、rows、filtered、Extra 中的 Using filesort、Using temporary、Using index condition 以及回表比例。第三步：优化索引设计——创建 (user_id, status, created_at) 或 (user_id, created_at) 等联合索引，解释等值列在前、排序列在后的原则，以及如何通过覆盖索引消除回表。第四步：优化 SQL 本身——避免 SELECT *，只取必要列；深分页改用游标分页（created_at + id 条件）替代大 OFFSET；必要时提前过滤或改写。第五步：架构与治理层面——历史订单归档/分库分表、读写分离、热点用户缓存、限制单用户查询时间范围，并补充监控告警和压测验证效果。",
+    "example": "这条 SQL 变慢，根因大概率是随着数据量增长，查询变成了全表扫描或大范围回表加 filesort。假设只在 user_id 上有单列索引，那么 InnoDB 会先通过 user_id 找到该用户全部订单（可能几十万行），再逐行回表过滤 status 并取所有列，最后对结果按 created_at 排序取前 20 条。数据量越大，随机 IO 和排序开销越明显，于是耗时从几十毫秒涨到几秒。\n\n排查上我首先看慢查询日志和监控，确认是否只有该接口慢、是否有用户订单量严重倾斜；接着执行 EXPLAIN，看 type 是否为 ALL，是否出现 Using filesort、Using index condition，rows 预估多少，再结合实际耗时判断是扫描行数多还是回表太多。如果是 ALL，说明索引没命中或条件选择度不足。\n\nSQL 优化上，我会先去掉 SELECT *，只取业务需要的列，减少回表和网络传输；其次设计联合索引 (user_id, status, created_at)。原因是 user_id 和 status 都是等值条件，应放在前面；created_at 是排序字段，放在后面，这样 InnoDB 可以在同一个索引里按 created_at 有序读取，直接取到前 20 条，避免临时表排序和大量回表。如果业务中还存在按时间范围过滤的查询，可以再评估 (user_id, created_at) 或补充 status 的冗余设计。同时，因为排序字段放在联合索引末尾，必须保证前面的等值列固定，否则最左前缀无法满足有序性。\n\n如果是分页场景，还要避免深分页。像 LIMIT 100000, 20 这种，我会改成游标分页：带上上一页最后一条记录的 created_at 和 id 作为条件继续往后查，配合 id 做唯一性兜底，避免 OFFSET 越大越慢。\n\n最后从容量治理看，单表 5000 万行已接近需要分表的水平。可以按用户维度分库分表、对历史订单冷热分离归档、热点用户加缓存，并设置监控告警，上线后对比执行计划、扫描行数和 P99 延迟，确认优化生效。",
+    "pitfalls": "1. 只答“加索引”而不说明索引列顺序，或把 created_at 放到等值列前面，导致无法利用最左前缀和有序性；2. 忽略 SELECT * 带来的回表和网络开销，或忽略函数/隐式类型转换会导致索引失效；3. 把问题完全归结为 SQL，不考虑数据量倾斜、深分页和单表容量增长，缺少分页改写、归档、分库分表等架构层面的方案；4. 不会用 EXPLAIN 和慢查询日志定位问题，直接凭经验猜。",
+    "followup": "1. 联合索引 (user_id, status, created_at) 下，查询条件只给 user_id 和 created_at、没有 status 时能否有效利用索引？为什么？2. 如果同一个 user_id 下有 10 万条 status=1 的订单，分页越翻越慢，你会如何改写 SQL，并且如何保证分页结果的一致性？3. 索引不是越多越好，你会如何衡量新增索引的写放大成本以及如何治理冗余索引？"
+  },
+  "date": "2026-12-16",
+  "role": "后端工程师",
+  "practice_url": "https://sqlzoo.net/"
+}

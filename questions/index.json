@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-17",
+    "role": "前端工程师",
+    "question": "请手写实现一个函数 asyncPool(limit, tasks)，接收并发上限 limit 和一个返回 Promise 的任务函数数组 tasks，要求最多同…",
+    "type": "算法",
+    "difficulty": "中等"
+  },
+  {
     "date": "2026-12-16",
     "role": "后端工程师",
     "question": "线上订单表数据量已增长到 5000 万行，业务反馈查询 `SELECT * FROM orders WHERE user_id = ? AND status =…",

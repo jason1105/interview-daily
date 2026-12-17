@@ -1,23 +1,21 @@
 {
-  "question": "线上订单表数据量已增长到 5000 万行，业务反馈查询 `SELECT * FROM orders WHERE user_id = ? AND status = 1 ORDER BY created_at DESC LIMIT 20` 从 50ms 退化到 3s。请分析这条 SQL 变慢的原因，并给出你的排查思路和优化方案；同时说明你会如何设计这条查询对应的联合索引。",
-  "type": "数据库",
+  "question": "请手写实现一个函数 asyncPool(limit, tasks)，接收并发上限 limit 和一个返回 Promise 的任务函数数组 tasks，要求最多同时执行 limit 个任务，并在所有任务完成后按原始顺序返回结果数组。请说明实现思路，并考虑异常情况（如某个任务 reject）的处理。",
+  "type": "算法",
   "difficulty": "中等",
   "tags": [
-    "MySQL",
-    "InnoDB",
-    "索引优化",
-    "慢SQL排查",
-    "联合索引",
-    "深分页"
+    "异步编程",
+    "Promise",
+    "并发控制",
+    "手写代码"
   ],
   "breakdown": {
-    "focus": "1. 是否掌握通过 EXPLAIN、慢查询日志和执行计划定位瓶颈（全表扫描、回表、filesort、深分页）；2. 是否能正确设计联合索引（最左前缀、等值列在前、排序列在后、区分度与覆盖索引）；3. 是否理解单表数据量增长带来的页分裂、缓冲池命中率下降等系统性问题，并能提出分页、归档、读写分离等架构级方案。",
-    "framework": "第一步：先明确问题边界——确认慢查询日志、CPU/IO 指标、数据分布（该 user_id 下订单量是否倾斜）、statistics 信息与数据量变化趋势，判断是否单条 SQL 问题还是整体容量问题。第二步：用 EXPLAIN 分析执行计划，重点关注 type（ALL/index/ref/range）、key、rows、filtered、Extra 中的 Using filesort、Using temporary、Using index condition 以及回表比例。第三步：优化索引设计——创建 (user_id, status, created_at) 或 (user_id, created_at) 等联合索引，解释等值列在前、排序列在后的原则，以及如何通过覆盖索引消除回表。第四步：优化 SQL 本身——避免 SELECT *，只取必要列；深分页改用游标分页（created_at + id 条件）替代大 OFFSET；必要时提前过滤或改写。第五步：架构与治理层面——历史订单归档/分库分表、读写分离、热点用户缓存、限制单用户查询时间范围，并补充监控告警和压测验证效果。",
-    "example": "这条 SQL 变慢，根因大概率是随着数据量增长，查询变成了全表扫描或大范围回表加 filesort。假设只在 user_id 上有单列索引，那么 InnoDB 会先通过 user_id 找到该用户全部订单（可能几十万行），再逐行回表过滤 status 并取所有列，最后对结果按 created_at 排序取前 20 条。数据量越大，随机 IO 和排序开销越明显，于是耗时从几十毫秒涨到几秒。\n\n排查上我首先看慢查询日志和监控，确认是否只有该接口慢、是否有用户订单量严重倾斜；接着执行 EXPLAIN，看 type 是否为 ALL，是否出现 Using filesort、Using index condition，rows 预估多少，再结合实际耗时判断是扫描行数多还是回表太多。如果是 ALL，说明索引没命中或条件选择度不足。\n\nSQL 优化上，我会先去掉 SELECT *，只取业务需要的列，减少回表和网络传输；其次设计联合索引 (user_id, status, created_at)。原因是 user_id 和 status 都是等值条件，应放在前面；created_at 是排序字段，放在后面，这样 InnoDB 可以在同一个索引里按 created_at 有序读取，直接取到前 20 条，避免临时表排序和大量回表。如果业务中还存在按时间范围过滤的查询，可以再评估 (user_id, created_at) 或补充 status 的冗余设计。同时，因为排序字段放在联合索引末尾，必须保证前面的等值列固定，否则最左前缀无法满足有序性。\n\n如果是分页场景，还要避免深分页。像 LIMIT 100000, 20 这种，我会改成游标分页：带上上一页最后一条记录的 created_at 和 id 作为条件继续往后查，配合 id 做唯一性兜底，避免 OFFSET 越大越慢。\n\n最后从容量治理看，单表 5000 万行已接近需要分表的水平。可以按用户维度分库分表、对历史订单冷热分离归档、热点用户加缓存，并设置监控告警，上线后对比执行计划、扫描行数和 P99 延迟，确认优化生效。",
-    "pitfalls": "1. 只答“加索引”而不说明索引列顺序，或把 created_at 放到等值列前面，导致无法利用最左前缀和有序性；2. 忽略 SELECT * 带来的回表和网络开销，或忽略函数/隐式类型转换会导致索引失效；3. 把问题完全归结为 SQL，不考虑数据量倾斜、深分页和单表容量增长，缺少分页改写、归档、分库分表等架构层面的方案；4. 不会用 EXPLAIN 和慢查询日志定位问题，直接凭经验猜。",
-    "followup": "1. 联合索引 (user_id, status, created_at) 下，查询条件只给 user_id 和 created_at、没有 status 时能否有效利用索引？为什么？2. 如果同一个 user_id 下有 10 万条 status=1 的订单，分页越翻越慢，你会如何改写 SQL，并且如何保证分页结果的一致性？3. 索引不是越多越好，你会如何衡量新增索引的写放大成本以及如何治理冗余索引？"
+    "focus": "1. 对 Promise 链式调用与异步调度的理解，能否用队列或 Set 管理“正在执行的任务池”；2. 对结果顺序保持、边界条件（limit 大于任务数、空数组、limit 为 0 或负数）的考虑；3. 错误处理与资源回收意识，即任务 reject 后如何避免调度器卡死或产生未捕获异常。",
+    "framework": "第 1 步：明确需求与边界条件，确认 tasks 是“返回 Promise 的函数”而非现成的 Promise（避免提前全部触发），并确认结果需按索引保序。第 2 步：描述核心机制，维护一个“执行中任务集合（Set/队列）”和一个结果数组，用循环逐个创建任务 Promise 并推入结果数组。第 3 步：实现限流的关键动作 —— 当执行中数量达到 limit 时，使用 await Promise.race(executing) 等待任意一个任务完成并释放位置，再继续启动下一个任务。第 4 步：处理完成后的清理，无论成功失败都要把该 Promise 从 executing 中移除（用 then 里的 finally 或同时注册 then 的两个回调），避免执行中任务的计数错误。第 5 步：处理错误，判断是“快速失败”（任一任务 reject 立即 reject 整个 Promise，可用 Promise.all 实现）还是“全部等待并返回 settled 结果”，并向面试官说明取舍。",
+    "example": "核心思路是“按顺序创建任务，但用执行池限制同时在跑的数量”，结果数组按索引推入，所以天然保序。\n\nasync function asyncPool(limit, tasks) {\n  if (!Array.isArray(tasks)) throw new TypeError('tasks must be an array');\n  if (tasks.length === 0) return [];\n  if (limit <= 0) throw new RangeError('limit must be a positive number');\n\n  const results = [];        // 保存每个任务返回的 Promise，顺序与 tasks 一致\n  const executing = new Set(); // 正在执行的任务池\n\n  for (const task of tasks) {\n    // 用 Promise.resolve().then 包一层，确保任务在微任务中执行，且同步抛错也能被捕获\n    const p = Promise.resolve().then(() => task());\n    results.push(p);\n    executing.add(p);\n\n    // 无论成功或失败，都要从池中移除，防止并发计数卡死\n    const release = () => executing.delete(p);\n    p.then(release, release);\n\n    // 池满了就等任意一个任务结束，腾出位置\n    if (executing.size >= limit) {\n      await Promise.race(executing);\n    }\n  }\n\n  // Promise.all 保证按 results 顺序返回，且任一 reject 则整体 reject（快速失败语义）\n  return Promise.all(results);\n}\n\n使用时：\nconst tasks = urls.map(url => () => fetch(url).then(r => r.json()));\nconst data = await asyncPool(3, tasks); // 最多 3 个请求并发\n\n几个关键点解释：其一，tasks 传函数而非 Promise，是为了真正实现“延迟启动”，否则任务在传参前就已经并发发出，限流无意义。其二，Promise.race 在这里的作用是“等待任意一个完成”，因为 executing 中的 Promise 结束时会触发 race，从而让循环继续，实现滑动窗口式的调度。其三，p.then(release, release) 同时注册两个回调，保证 reject 时也会从池中移除，否则 executing.size 永远不减，调度器会永久卡住。其四，若业务希望“一个失败不影响其他任务”，可以把最后改成 Promise.allSettled(results)，或在单个任务外面包 try/catch 返回 { status, value }，这属于需求取舍，面试时应主动说明。此外还要注意，如果一个任务 reject 后 Promise.race 会抛出异常打断 for 循环，此时已被丢弃的任务 Promise 仍可能在后台执行，实际工程中应配合 AbortController 做取消。",
+    "pitfalls": "1. 直接把 tasks 当作 Promise 数组接收，导致所有请求在调用前就并发出去了，限流根本没生效；2. 只注册 p.then(release) 而忽略失败分支，一旦某个任务 reject，executing.size 永远不减少，调度器卡死或并发数失控；3. 用非 awaited 的 forEach 或递归实现时容易丢失结果顺序，或忘记处理 limit 大于任务数、空数组、limit=0 等边界条件。",
+    "followup": "1. 如果要求“一个任务失败不影响其他任务，最后返回成功和失败的汇总结果”，你会怎么改造这个实现？2. 如何在此基础上支持任务中途取消（提示：AbortController 与返回取消句柄）？3. 如果任务需要按优先级调度而不是先到先执行，你会如何设计数据结构？"
   },
-  "date": "2026-12-16",
-  "role": "后端工程师",
-  "practice_url": "https://sqlzoo.net/"
+  "date": "2026-12-17",
+  "role": "前端工程师",
+  "practice_url": "https://leetcode.cn/problemset/"
 }

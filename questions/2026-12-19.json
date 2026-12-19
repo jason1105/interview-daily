@@ -1,0 +1,22 @@
+{
+  "question": "给定一张用户登录明细表 login_log(user_id BIGINT, login_time DATETIME)，请用 SQL 计算每个用户的历史最大连续登录天数（按自然日算，同一天多次登录计为一天）。请说明核心思路，并谈谈当数据量达到百亿级时你会如何在 Hive/Spark 侧优化这段计算。",
+  "type": "数据库",
+  "difficulty": "中等",
+  "tags": [
+    "SQL",
+    "窗口函数",
+    "连续登录",
+    "数据倾斜",
+    "数仓"
+  ],
+  "breakdown": {
+    "focus": "1. 能否掌握“日期减去行号得到连续段标识”这一经典窗口函数解法，并正确处理同日多次登录的去重；2. 能否清晰表达 SQL 的分层逻辑（去重 → 编号 → 分组 → 聚合）；3. 能否在大数据量场景下说出可落地的执行优化思路，而非只停留在单机 SQL。",
+    "framework": "步骤1：明确题意与边界——连续按自然日，同一用户同一天多次登录需先去重（DISTINCT 或 GROUP BY 到 login_date 粒度），并确认时区与 date 转换方式。步骤2：说明核心算法原理——按 user_id 分组、按 login_date 升序生成 ROW_NUMBER，用 login_date - rn 得到“分组标识”，同一连续段内该差值恒定。步骤3：写出分层 SQL——第一层去重取日期，第二层打行号并计算差值，第三层按 (user_id, 差值) 聚合求段长度，第四层取 MAX。步骤4：补充百万/百亿级优化——先对明细去重降低数据量；按 user_id 做 hash 分桶并局部排序，减少 Shuffle；过滤掉不可能影响最大值的极端单用户数据或单独处理；必要时用两阶段局部连续段合并来规避单 key 倾斜。步骤5：说明验证方式——用小样例（含跨月、同日多次、单日用户）回归校验，并对比留存/DAU 指标做一致性核对。",
+    "example": "核心思路是：同一用户的连续登录日期必然构成一段等差数列，因此用日期减去该用户在排序后的行号，结果相同的记录属于同一个连续段。SQL 可以分四层实现：\n\nWITH d AS (\n  SELECT DISTINCT user_id, TO_DATE(login_time) AS login_date\n  FROM login_log\n),\nr AS (\n  SELECT user_id, login_date,\n         ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date) AS rn\n  FROM d\n),\ng AS (\n  SELECT user_id, login_date,\n         DATE_SUB(login_date, rn) AS grp   -- MySQL 写 DATE_SUB(login_date, INTERVAL rn DAY)，Hive 可写 date_sub(login_date, rn)\n  FROM r\n),\ns AS (\n  SELECT user_id, grp, COUNT(1) AS seg_days\n  FROM g\n  GROUP BY user_id, grp\n)\nSELECT user_id, MAX(seg_days) AS max_consecutive_days\nFROM s\nGROUP BY user_id;\n\n关键点有三：第一，必须先 DISTINCT 到 (user_id, login_date) 粒度，否则同一天多次登录会让行号“跳变”，导致段被错误切断；第二，差值 grp 相同的记录在同一连续段内，因为日期与行号同步 +1；第三，最后取 MAX 而不是 COUNT，才能得到“最大”连续段。\n\n百亿级优化方面：先做 DISTINCT 去重，通常能把明细压缩一个数量级；窗口函数按 user_id 分区天然可并行，只需保证同一 user_id 落到同一分区即可，可通过按 user_id 做 hash 分桶（bucketing）避免全局排序；若存在个别超高活跃用户造成倾斜，可先按 (user_id, 日期分片) 计算局部连续段，再对边界段做合并，把单个大 key 打散；同时只保留用户维度和日期字段，避免携带宽表字段造成 Shuffle 膨胀。最后用包含跨月、同日重复、只登录一天的样例做回归，并与每日 DAU 口径对齐验证正确性。",
+    "pitfalls": "1. 忘记同日去重：直接对原始明细打行号，同一天多条记录会被拆成多行，导致日期与行号不同步、连续段被错误切分。2. 误用 DENSE_RANK 或 COUNT 代替 ROW_NUMBER：RANK/DENSE_RANK 在日期有重复时会跳号或压缩，破坏“日期-行号差恒定”的性质；用 COUNT 而非 MAX 则得到的是段长之和而不是最大段。3. 只讨论单机 SQL，对百亿级场景只回答“加索引、调大内存”，没有涉及去重降量、分区分桶、Shuffle 代价与倾斜处理等分布式执行层面的关键优化。",
+    "followup": "1. 如果让你基于这张表继续算 7 日留存或用户次日留存率，你会怎么改造这段 SQL？2. 假设某几个超级活跃用户每天产生数百万条登录记录导致任务长尾，你会用什么具体手段解决数据倾斜？3. 在已经按天分区的数仓中，历史数据每天增量写入，你会用全量重算还是增量更新最大连续天数？如何设计表结构（例如状态字段 + 每日增量合并）？"
+  },
+  "date": "2026-12-19",
+  "role": "数据工程师",
+  "practice_url": "https://sqlzoo.net/"
+}

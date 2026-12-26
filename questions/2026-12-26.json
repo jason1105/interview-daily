@@ -1,0 +1,21 @@
+{
+  "question": "线上订单列表接口响应变慢，日志定位到一条 SQL：SELECT id, order_no, amount, created_at FROM orders WHERE user_id = ? AND status = ? ORDER BY created_at DESC LIMIT 20。orders 表约 5000 万行，目前仅在 user_id 上建有单列索引。请分析这条 SQL 慢的原因，并给出索引设计和优化方案。",
+  "type": "数据库",
+  "difficulty": "中等",
+  "tags": [
+    "MySQL",
+    "索引优化",
+    "执行计划",
+    "SQL调优"
+  ],
+  "breakdown": {
+    "focus": "1. 对 B+ 树索引、最左前缀、回表与覆盖索引的理解；2. 对 ORDER BY + LIMIT 在索引下如何避免 filesort 的理解；3. 通过 EXPLAIN 分析执行计划并给出可落地优化方案的实战能力。",
+    "framework": "第一步，先确认症状与数据分布：区分度如何、单个 user_id 下有多少行、status 的枚举值与分布、是否存在深分页问题。第二步，用 EXPLAIN 看执行计划：type、key、rows、Extra 中是否出现 Using filesort 和 Using index condition，判断是否发生了大量回表和排序。第三步，分析根因：现有 user_id 单列索引能过滤出该用户的所有订单，但由于 status 未被索引，需要逐行回表过滤，且 created_at 不在索引中，只能把符合条件的行取回后做 filesort 再 LIMIT。第四步，给出索引方案：建立联合索引 (user_id, status, created_at)，使等值列在前、排序列在后，从而消除 filesort 并支持 LIMIT 提前终止；如果查询列能被索引覆盖，可进一步避免回表。第五步，评估与兜底：考虑索引体积与写入成本、区分度低时的替代方案（如按时间分表、异步导出、缓存列表）、用 EXPLAIN 对比优化前后 rows 与 Extra 的变化，并在灰度环境压测验证。",
+    "example": "这条 SQL 慢的核心原因是回表 + filesort。目前只有 user_id 单列索引，优化器会先按 user_id 定位到该用户的所有订单主键，再回表取整行，然后用 status 做过滤，最后把剩下的行按 created_at 排序，这就是 EXPLAIN 中常见的 Using where; Using filesort。如果某个用户订单量很大，或者查询走错了索引，扫描与排序成本都会很高。优化方案是建立联合索引 (user_id, status, created_at)。根据最左前缀原则，user_id 和 status 都是等值条件，排在前面；created_at 是排序列，排在最后，这样索引本身有序，可以直接按倒序扫描并取前 20 条，避免 filesort，也避免对不满足 status 的记录回表，LIMIT 还能提前终止扫描。如果四个查询列都能被索引覆盖（比如把 amount、order_no 也加入形成覆盖索引），还可以完全消除回表，Extra 中出现 Using index。不过覆盖索引会增大索引体积，需要权衡写入和存储开销。另外还要注意几点：如果 status 区分度极低（比如 99% 都是同一状态），联合索引的效果会打折，此时可以考虑把 status 从条件中去掉或改用其他查询路径；如果是深分页（LIMIT 100000, 20），即使索引正确，也应改用基于游标的分页（last_created_at + id）；如果历史数据量持续增长，可以按 created_at 做分区或归档，列表页也可以考虑缓存热点用户的首页数据。最后通过 EXPLAIN 对比优化前后的 rows 和 Extra，并在压测环境验证接口 P99 的改善。",
+    "pitfalls": "1. 只看 WHERE 条件建索引，忽略 ORDER BY，导致仍然存在 Using filesort；2. 认为加索引一定好，忽略回表、索引体积与写入放大，甚至盲目建覆盖索引；3. 没有用 EXPLAIN 验证，而是凭经验猜测索引生效情况；4. 把 status 这种低区分度列单独建索引，或放在联合索引的错误位置。",
+    "followup": "1. 如果某用户有 100 万订单，且是深分页 LIMIT 100000, 20，你会怎么改？2. 联合索引 (user_id, status, created_at) 中，为什么把 created_at 放在最后？如果把 status 放到最后会有什么问题？3. 如果优化器实际没有选择你新建的索引，你会如何排查和干预（如索引统计信息、FORCE INDEX 的利弊）？"
+  },
+  "date": "2026-12-26",
+  "role": "后端工程师",
+  "practice_url": "https://sqlzoo.net/"
+}

@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-26",
+    "role": "后端工程师",
+    "question": "线上订单列表接口响应变慢，日志定位到一条 SQL：SELECT id, order_no, amount, created_at FROM orders WHE…",
+    "type": "数据库",
+    "difficulty": "中等"
+  },
+  {
     "date": "2026-12-25",
     "role": "架构师",
     "question": "假设你负责一个面向多租户的开放 API 平台，需要设计一套分布式限流方案，支撑单集群 10 万 QPS，并让数百个租户各自拥有独立的配额策略（QPS、日配额、突…",

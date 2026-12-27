@@ -1,21 +1,21 @@
 {
-  "question": "线上订单列表接口响应变慢，日志定位到一条 SQL：SELECT id, order_no, amount, created_at FROM orders WHERE user_id = ? AND status = ? ORDER BY created_at DESC LIMIT 20。orders 表约 5000 万行，目前仅在 user_id 上建有单列索引。请分析这条 SQL 慢的原因，并给出索引设计和优化方案。",
-  "type": "数据库",
+  "question": "请实现一个异步任务并发调度器 limitRun(tasks, limit)：接收一个由任务函数（每个函数返回 Promise）组成的数组和最大并发数 limit，返回一个 Promise，在所有任务完成后，按任务在原始数组中的顺序返回结果数组。请说明你会如何处理某个任务失败的情况，以及如何处理 limit 大于任务数、小于 1 等边界条件。",
+  "type": "算法",
   "difficulty": "中等",
   "tags": [
-    "MySQL",
-    "索引优化",
-    "执行计划",
-    "SQL调优"
+    "Promise",
+    "异步编程",
+    "并发控制",
+    "手写代码"
   ],
   "breakdown": {
-    "focus": "1. 对 B+ 树索引、最左前缀、回表与覆盖索引的理解；2. 对 ORDER BY + LIMIT 在索引下如何避免 filesort 的理解；3. 通过 EXPLAIN 分析执行计划并给出可落地优化方案的实战能力。",
-    "framework": "第一步，先确认症状与数据分布：区分度如何、单个 user_id 下有多少行、status 的枚举值与分布、是否存在深分页问题。第二步，用 EXPLAIN 看执行计划：type、key、rows、Extra 中是否出现 Using filesort 和 Using index condition，判断是否发生了大量回表和排序。第三步，分析根因：现有 user_id 单列索引能过滤出该用户的所有订单，但由于 status 未被索引，需要逐行回表过滤，且 created_at 不在索引中，只能把符合条件的行取回后做 filesort 再 LIMIT。第四步，给出索引方案：建立联合索引 (user_id, status, created_at)，使等值列在前、排序列在后，从而消除 filesort 并支持 LIMIT 提前终止；如果查询列能被索引覆盖，可进一步避免回表。第五步，评估与兜底：考虑索引体积与写入成本、区分度低时的替代方案（如按时间分表、异步导出、缓存列表）、用 EXPLAIN 对比优化前后 rows 与 Extra 的变化，并在灰度环境压测验证。",
-    "example": "这条 SQL 慢的核心原因是回表 + filesort。目前只有 user_id 单列索引，优化器会先按 user_id 定位到该用户的所有订单主键，再回表取整行，然后用 status 做过滤，最后把剩下的行按 created_at 排序，这就是 EXPLAIN 中常见的 Using where; Using filesort。如果某个用户订单量很大，或者查询走错了索引，扫描与排序成本都会很高。优化方案是建立联合索引 (user_id, status, created_at)。根据最左前缀原则，user_id 和 status 都是等值条件，排在前面；created_at 是排序列，排在最后，这样索引本身有序，可以直接按倒序扫描并取前 20 条，避免 filesort，也避免对不满足 status 的记录回表，LIMIT 还能提前终止扫描。如果四个查询列都能被索引覆盖（比如把 amount、order_no 也加入形成覆盖索引），还可以完全消除回表，Extra 中出现 Using index。不过覆盖索引会增大索引体积，需要权衡写入和存储开销。另外还要注意几点：如果 status 区分度极低（比如 99% 都是同一状态），联合索引的效果会打折，此时可以考虑把 status 从条件中去掉或改用其他查询路径；如果是深分页（LIMIT 100000, 20），即使索引正确，也应改用基于游标的分页（last_created_at + id）；如果历史数据量持续增长，可以按 created_at 做分区或归档，列表页也可以考虑缓存热点用户的首页数据。最后通过 EXPLAIN 对比优化前后的 rows 和 Extra，并在压测环境验证接口 P99 的改善。",
-    "pitfalls": "1. 只看 WHERE 条件建索引，忽略 ORDER BY，导致仍然存在 Using filesort；2. 认为加索引一定好，忽略回表、索引体积与写入放大，甚至盲目建覆盖索引；3. 没有用 EXPLAIN 验证，而是凭经验猜测索引生效情况；4. 把 status 这种低区分度列单独建索引，或放在联合索引的错误位置。",
-    "followup": "1. 如果某用户有 100 万订单，且是深分页 LIMIT 100000, 20，你会怎么改？2. 联合索引 (user_id, status, created_at) 中，为什么把 created_at 放在最后？如果把 status 放到最后会有什么问题？3. 如果优化器实际没有选择你新建的索引，你会如何排查和干预（如索引统计信息、FORCE INDEX 的利弊）？"
+    "focus": "1）能否用「运行中计数 + 任务队列指针」而非分块（chunk）方式实现真正的流水线式并发控制；2）对 Promise 微任务、同步抛错被 try/catch 捕获等细节的把握；3）结果保序与错误语义（fail-fast 与 allSettled）的权衡及边界条件处理。",
+    "framework": "第一步：确认接口与语义——输入输出结构、空数组、limit <= 0、limit > 任务数的行为，失败时是立即 reject 还是全部执行完再汇报。第二步：画核心模型——维护一个 next 指针（待取任务的下标）和一个正在执行的任务数，任一任务完成就从指针处补一个任务进来，使并发始终接近 limit，同时用 results[i] 按索引写入来保证顺序。第三步：写骨架——用 new Promise 作为总入口，写一个 runNext 函数负责取任务、执行并递归补位，先启动 min(limit, n) 个 runNext。第四步：处理错误——用 Promise.resolve().then(() => task()) 包一层，保证任务同步抛错也能被 reject 链路捕获，并决定 fail-fast 还是 Promise.allSettled 语义。第五步：补边界与可扩展性——空数组直接 resolve([])，limit 非法时归一化，说明失败后如何用 AbortController 取消在途任务、如何加重试/超时。",
+    "example": "核心思路是「指针 + 补位」，而不是把任务分成 limit 大小的块再依次执行，分块方式会让并发执行无法连续补位：一个块里慢任务会拖住整个块，导致实际并发下降。参考实现如下：\n\nfunction limitRun(tasks, limit) {\n  const n = tasks.length;\n  if (n === 0) return Promise.resolve([]);\n  const max = Math.min(Math.max(1, limit | 0), n);\n  const results = new Array(n);\n  let next = 0, finished = 0, failed = false;\n  return new Promise((resolve, reject) => {\n    const runNext = () => {\n      if (failed || next >= n) return;\n      const i = next++;\n      Promise.resolve()\n        .then(() => tasks[i]())\n        .then(\n          res => {\n            results[i] = res;\n            finished++;\n            if (finished === n) resolve(results);\n            else runNext();\n          },\n          err => {\n            if (!failed) {\n              failed = true;\n              reject(err);\n            }\n          }\n        );\n    };\n    for (let k = 0; k < max; k++) runNext();\n  });\n}\n\n几个关键点：1）先跑 max 个 runNext 作为种子，之后每完成一个就补一个，任一时刻并发数恒等于 min(limit, 未完成任务数)，不会空转；2）results[i] = res 按索引写入，结果天然有序，不能用 push；3）Promise.resolve().then(() => tasks[i]()) 把任务调用推迟到微任务里，因此任务同步抛错也会走到 reject 分支，不会让外层 Promise 一直挂起；4）失败语义这里选了 fail-fast：failed 置位后不再取新任务，并通过 reject 立即向上抛错，剩余在途任务会继续执行，只是它们的结果会被丢弃。如果要 allSettled 语义，把 reject 改成 results[i] = { status: 'rejected', reason: err } 并在 finished === n 时 resolve，同时去掉 failed 短路即可。如果业务要求失败时立刻释放资源，可以给任务传一个 signal，用 AbortController 在 failed 置位时调用 abort()。此外还可以顺手加分：说明该实现 O(n) 时间复杂度、O(limit) 额外并发占用。",
+    "pitfalls": "1）直接用 Promise.all(tasks.map(t => t())) 一把梭，完全没有并发限制；或者按 limit 分组、用 Promise.all 逐组 await，这种做法是「分块并发」而不是「流水线并发」，块内慢任务会阻塞补位，实际吞吐远低于预期。2）直接调用 tasks[i]() 而不包一层 Promise.resolve().then，导致任务里的同步 throw 逸出到外层 try 之外，总 Promise 既不 resolve 也不 reject，出现「永远挂起」。3）用 results.push(res) 收集结果，任务完成顺序不同导致结果数组乱序；或者错误处理时没有区分「已经 reject 过一次」，重复调用 reject。",
+    "followup": "1）如果要求某个任务失败后其余任务仍要全部执行完，并统一返回每个任务的成功/失败结果，代码要怎么改？（allSettled 语义 + 聚合 rejected 原因）2）如何在此基础上支持任务超时自动失败、失败自动重试 N 次？重试次数与并发名额的关系怎么处理？3）如果要消费的结果数量极大（比如 10 万条），或希望边完成边处理结果而不是等全部结束，如何改成异步迭代器（for await...of）或通过回调/事件流式输出？顺带会问你 async/await 双指针版本与这个 Promise 版本在可读性和错误堆栈上的差异。"
   },
-  "date": "2026-12-26",
-  "role": "后端工程师",
-  "practice_url": "https://sqlzoo.net/"
+  "date": "2026-12-27",
+  "role": "前端工程师",
+  "practice_url": "https://leetcode.cn/problemset/"
 }

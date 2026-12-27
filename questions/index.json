@@ -1,5 +1,12 @@
 [
   {
+    "date": "2026-12-27",
+    "role": "前端工程师",
+    "question": "请实现一个异步任务并发调度器 limitRun(tasks, limit)：接收一个由任务函数（每个函数返回 Promise）组成的数组和最大并发数 limit…",
+    "type": "算法",
+    "difficulty": "中等"
+  },
+  {
     "date": "2026-12-26",
     "role": "后端工程师",
     "question": "线上订单列表接口响应变慢，日志定位到一条 SQL：SELECT id, order_no, amount, created_at FROM orders WHE…",

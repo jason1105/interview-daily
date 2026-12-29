@@ -1,0 +1,21 @@
+{
+  "question": "有一张用户登录日志表 user_login(user_id, login_date)，记录用户每天的登录日期（同一天可能有多条重复记录）。请用 SQL 计算每个用户的最长连续登录天数，并说明当表数据量达到上亿行时，你会如何优化这个查询。",
+  "type": "数据库",
+  "difficulty": "中等",
+  "tags": [
+    "SQL",
+    "窗口函数",
+    "连续登录",
+    "查询优化"
+  ],
+  "breakdown": {
+    "focus": "1. 是否掌握窗口函数解决'连续性问题'的核心思路：先用 ROW_NUMBER() 为同一用户按日期排序，再用 login_date 减去行号，因为同一连续区间内这个差值恒定，从而完成分组。\n2. 是否具备数据清洗意识，能主动确认并处理同一天重复记录、NULL 值、日期类型定义等问题。\n3. 能否针对亿级数据给出合理的性能优化思路，如减少扫描、预聚合、分区和排序、处理数据倾斜等，而不是只停留在 SQL 语法层面。",
+    "framework": "第一步：确认数据前提。明确 login_date 的数据类型（DATE 还是带时分秒的 TIMESTAMP）、是否存在重复记录、是否需要按业务时区进行截断，以及结果是否需要展示连续区间的起止日期。\n第二步：给出核心解法。对 user_login 去重后，按 user_id 分组、login_date 排序生成行号，用 DATE_SUB(login_date, INTERVAL rn DAY) 作为分组标识（同一次连续登录中该值恒定），再按 user_id 与分组标识聚合，取 COUNT 的最大值。\n第三步：写出分层 SQL。用 CTE 依次完成去重、生成分组标识、统计连续天数、取每个用户的最大值，保证结构清晰可读。\n第四步：说明大数据量下的优化手段。包括只扫描必要的列、按日期分区剪枝、在（user_id, login_date）上排序或建分区聚簇、先按天预聚合为 UV 表、避免自连接和多次 Shuffle，并对大用户倾斜数据做加盐或分桶处理。\n第五步：补充边界与扩展。单个登录也算 1 天、无登录用户不出现、跨月或跨年不间断，以及如何扩展为统计全平台最长连续登录用户等。",
+    "example": "核心思路是：连续日期的特征在于，对同一用户按登录日期升序编号后，login_date 减去对应行号，得到的差值在同一段连续区间内保持不变，一旦断签，这个差值就会改变。因此可以用它作为分组标识。\n\n参考 SQL（MySQL 语法，Hive/Spark 需替换日期函数）：\nWITH dedup AS (\n  SELECT DISTINCT user_id, login_date\n  FROM user_login\n  WHERE login_date IS NOT NULL\n),\ngrp AS (\n  SELECT user_id, login_date,\n         DATE_SUB(login_date, INTERVAL ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date) DAY) AS grp_date\n  FROM dedup\n),\nstreak AS (\n  SELECT user_id, grp_date, COUNT(*) AS days\n  FROM grp\n  GROUP BY user_id, grp_date\n)\nSELECT user_id, MAX(days) AS max_consecutive_days\nFROM streak\nGROUP BY user_id;\n\n说明：第一步去重时必须使用 DISTINCT，否则同一天多条记录会导致 COUNT 虚高；第二步的 ROW_NUMBER 按 user_id 分区、login_date 排序，保证每个用户独立编号；第三步按 user_id 与 grp_date 聚合得到每段连续登录的天数；最后取 MAX。单个孤立登录也会得到 COUNT=1，符合业务预期。\n\n亿级数据优化：1) 只 SELECT 需要的列，并利用 login_date 分区做分区剪枝，只扫描时间范围所需分区；2) 在（user_id, login_date）或按 user_id 分桶并聚类，减少 Shuffle；3) 若用户维度较多、经常复用，可先将明细表按天预聚合为 user_id, login_date 的日粒度 UV 表，再基于聚合表做连续计算；4) 避免用自连接（JOIN 判断 date+1），自连接在亿级数据下会产生大量 Shuffle 且难以收敛；5) 对于极少数登录非常频繁的大用户，可以单独对 user_id 加盐后做、二次聚合，缓解数据倾斜；6) 如果数据是准实时的，建议用按天增量维护连续状态的方式（记录每个用户的当前连续天数与最后登录日期），把全量重算改为增量更新。",
+    "pitfalls": "1. 忘记去重：直接对原始表使用 ROW_NUMBER()，同一天多条记录会被当作连续多天，结果严重偏大。\n2. 分组逻辑写反或写错：用 login_date + ROW_NUMBER() 而不是减，或者在不同用户间没有 PARTITION BY user_id 就统一编号，导致不同用户的日期被错误拼接到同一连续区间。\n3. 只会写 SQL 不会做优化：回答完语法就结束，对亿级数据只说'加索引'，忽略了窗口函数需要全局排序、分区剪枝、预聚合、数据倾斜处理等大数据场景下的关键手段。",
+    "followup": "1. 如何同时输出每个用户最长连续登录的起止日期，而不只是天数？\n2. 如果不允许多次扫描和二次聚合，要求只扫一遍数据，能否用一次窗口函数同时算出每段的起止日期和长度？\n3. 如果改成'每个自然周内最长连续登录天数'或'跨月的连续登录是否要断开'，你会怎么调整分组标识和边界处理？"
+  },
+  "date": "2026-12-29",
+  "role": "数据工程师",
+  "practice_url": "https://sqlzoo.net/"
+}

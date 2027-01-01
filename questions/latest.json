@@ -1,23 +1,22 @@
 {
-  "question": "请设计一个在 Kubernetes 环境下实现零停机部署（Zero-Downtime Deployment）的 CI/CD 流水线。要求支持下述两种发布策略：蓝绿部署和金丝雀发布，并阐述如何实现快速、自动化的回滚。",
-  "type": "系统设计",
+  "question": "请手写一个并发控制函数 fetchWithLimit(urls, limit)，要求同时发起的请求数不超过 limit，全部完成后返回的数组顺序与 urls 输入顺序保持一致；同时支持通过参数选择「任一请求失败则整体 reject」或「忽略失败继续执行」。请说明你的实现思路，并处理空数组、limit 超过数组长度等边界情况。",
+  "type": "算法",
   "difficulty": "中等",
   "tags": [
-    "Kubernetes",
-    "CI/CD",
-    "零停机部署",
-    "蓝绿部署",
-    "金丝雀发布",
-    "回滚策略"
+    "JavaScript",
+    "Promise",
+    "异步编程",
+    "并发控制",
+    "手写题"
   ],
   "breakdown": {
-    "focus": "1. 对 Kubernetes 核心发布机制的理解（Deployment、Service、Ingress、Readiness/Liveness Probes）。\n2. CI/CD 流水线的设计能力，特别是如何编排和自动化复杂的发布流程（如蓝绿和灰度切换）。\n3. 对发布风险和回滚机制的考量，是否具备生产环境下的可靠性思维。",
-    "framework": "1.  **明确目标与约束**：首先确认业务背景，如服务类型、SLA 要求、是否有状态依赖等，明确零停机的核心目标是保证发布过程中无用户感知的服务中断或错误率上升。\n2.  **阐述蓝绿部署方案**：\n    *   **架构**：部署两套独立的服务环境（蓝色/绿色），通过 Service 或 Ingress 路由流量。\n    *   **流程**：在空闲环境（如绿色）部署新版本 -> 进行健康检查和内部验证 -> 成功后将所有流量从蓝色切换至绿色 -> 观察一段时间后，将蓝色环境作为下一次发布的目标。\n    *   **回滚**：若验证失败或切换后发现问题，立即将流量切回蓝色环境，回滚速度快。\n3.  **阐述金丝雀发布方案**：\n    *   **架构**：在同一 Deployment 中引入多个版本，或使用 Service Mesh（如 Istio）进行精细化流量管理。\n    *   **流程**：部署新版本 Pod 并使其承担少量流量（如 1-5%） -> 监控关键指标（错误率、延迟） -> 指标正常则逐步增加新版本流量比例，直至 100%。\n    *   **回滚**：监控指标异常时，自动或手动将流量切回稳定版本，销毁金丝雀 Pod。\n4.  **设计 CI/CD 流水线集成**：\n    *   **CI 阶段**：代码提交、构建、单元测试、镜像打包并推送到仓库。\n    *   **CD 阶段**：使用工具（如 Argo CD, Flux, Jenkins）触发部署。将蓝绿/金丝雀的逻辑作为流水线中的任务，结合自动化测试（如冒烟测试）和人工审批门禁。\n    *   **监控与自动化决策**：集成监控系统（Prometheus, 日志平台）并在金丝雀发布中设置自动判断规则，实现自动晋级或回滚。\n5.  **补充关键实践**：强调 Readiness/Liveness Probe 对零停机的必要性、PodDisruptionBudget 的设置、数据库变更的解耦（先兼容后变更）等。",
-    "example": "要设计一个支持零停机和多种策略的 Kubernetes CI/CD 发布流水线，我会从发布策略的实现、流水线自动化和可靠性保障三个层面来构建方案。\n\n**1. 蓝绿部署实现**：\n我会利用 Kubernetes 的 Service 和 Deployment 组合。`blue` 和 `green` 是两套完全独立的 Deployment，拥有不同的标签（如 `version: blue` 和 `version: green`）。线上流量由一个 Service 指向 `blue`。\n流程是：流水线检测到新镜像后，先将新版本部署到 `green` Deployment 并等待其所有 Pod `Ready`。然后，流水线执行冒烟测试。测试通过后，通过更新 Service 的 selector 或 Ingress 路由规则，将流量瞬间从 `blue` 切换到 `green`。如果切换后监控指标正常，发布完成；如果出现异常，再次切换 selector 即可在秒级完成回滚。\n\n**2. 金丝雀发布实现**：\n如果采用原生 Kubernetes 方式，可以在同一个 Deployment 中同时运行新旧版本的 Pod，但流量控制粒度较粗。更佳实践是引入 Istio 等 Service Mesh。流水线将新版本部署后，通过 Istio 的 VirtualService 配置将 1% 的流量导向新版本。此时，流水线会结合 Prometheus 监控新版本的错误率、延迟等指标。如果指标在预设时间内（如5分钟）符合阈值，则自动将流量比例提升至10%、50%，直至100%。任何一步指标异常，流水线自动触发回滚，将虚拟服务的路由规则恢复原状，并缩容/删除金丝雀 Pod。\n\n**3. CI/CD 流水线与可靠性保障**：\n我会使用像 Argo CD 或 Jenkins 这样的工具编排流水线。CI 阶段完成代码构建、测试和镜像推送。CD 阶段接收镜像版本，并触发上述的发布策略流程。关键点在于：**第一**，必须配置合理的 ReadinessProbe 和 LivenessProbe，确保只有就绪的 Pod 才接收流量，且在节点更新时服务不中断；**第二**，对于金丝雀发布，要与监控系统深度集成来实现“自动决策”；**第三**，数据库变更必须与代码变更解耦，采用“向后兼容”的迁移策略，避免新旧版本共存时出现数据不一致。整套方案通过自动化脚本和工具链，实现了高效、安全且可快速回滚的发布过程。",
-    "pitfalls": "1.  **忽视健康检查**：没有正确配置 ReadinessProbe，导致新 Pod 尚未就绪就接收流量，造成发布瞬间服务失败，无法实现零停机。\n2.  **混淆两种策略的适用场景**：不考虑业务特点（如数据库兼容性、资源消耗）就盲目推荐某一种策略，而不是根据实际情况进行对比和选择。例如，蓝绿部署会瞬间占用双倍资源，而金丝雀发布对基础设施（如 Service Mesh）有额外依赖。\n3.  **回滚策略设计不完整**：只考虑了应用层面的回滚，忽略了数据库迁移、配置文件变更等需要同步回滚的场景，导致回滚失败或状态不一致。",
-    "followup": "1.  **数据库变更**：在实际操作中，当新版本应用需要修改数据库表结构时，如何保证蓝绿部署或金丝雀发布期间数据库的向后兼容性？\n2.  **指标度量**：在实现金丝雀发布的自动晋级/回滚时，你会选择哪些核心指标作为判断依据（如HTTP 5xx错误率、响应时间P99、业务成交量）？如何避免流量太小导致的统计误差？\n3.  **架构演化**：如果服务是微服务架构，一次发布涉及多个服务的新版本，如何设计和协调这个跨服务的发布流程？"
+    "focus": "1. 并发调度的建模能力：能否用「任务池/固定 worker」而不是「分批 Promise.all」来真正限制并发；2. 对 Promise 异步状态与异常流的掌控：并发计数、结果按索引回填、错误传播与未捕获 rejection 的处理；3. 边界条件与健壮性：空数组、limit >= urls.length、limit <= 0、单个请求同步抛错等。",
+    "framework": "1. 先对齐接口与语义：明确入参（urls、limit、失败策略）、返回值（顺序一致的数组）以及 fetcher 可注入便于测试；2. 选型：对比「分批切片 + Promise.all」与「固定 worker 拉取队列」两种方案，说明后者才能真正限制并发且避免长耗时任务拖慢整批；3. 主干实现：维护 nextIndex 游标 + results 数组 + 固定数量的 worker 循环拉取任务，用 while 循环让 worker 在完成后继续领取新任务；4. 补齐异常与边界：区分忽略/中断两种失败策略，校验 limit、处理空数组，并确保不会有遗漏的未处理 Promise；5. 复盘验证：统计完成计数判断 resolve 时机，分析时间复杂度 O(n)、并发度为 limit，并补充测试用例与扩展方向。",
+    "example": "实现思路是「固定 worker + 共享游标」，而不是把数组切成 limit 大小的批次做 Promise.all——后者在某个批次里有一个慢请求时，其他 worker 只能空等，实际并发利用率更低。\n\n核心代码：\n\nfunction fetchWithLimit(urls, limit = 5, options = {}) {\n  const { ignoreError = false, fetcher = fetch } = options;\n  return new Promise((resolve, reject) => {\n    const total = urls.length;\n    if (total === 0) return resolve([]);\n    const concurrency = Math.max(1, Math.min(limit, total));\n\n    const results = new Array(total);\n    let nextIndex = 0;\n    let finished = 0;\n    let aborted = false;\n\n    const worker = async () => {\n      while (!aborted) {\n        const i = nextIndex++;\n        if (i >= total) return;\n        try {\n          results[i] = await fetcher(urls[i]);\n        } catch (err) {\n          if (ignoreError) {\n            results[i] = { error: err };\n          } else {\n            aborted = true;\n            reject(err);\n            return;\n          }\n        } finally {\n          finished++;\n          if (finished === total) resolve(results);\n        }\n      }\n    };\n\n    for (let k = 0; k < concurrency; k++) worker();\n  });\n}\n\n要点说明：1) results 数组预分配长度、用下标回填，天然保证输出顺序与输入顺序一致，而不是按完成顺序 push；2) worker 是 async 函数内部的 while 循环，一个任务 await 结束后立刻领取下一个，因此任意时刻在跑的请求数最多为 concurrency；3) 用 finished 计数而不是 Promise.all 判断结束，避免中断模式下被 reject 的 Promise 影响收尾；4) aborted 标志让「整体 reject」模式下其余 worker 在下一个循环检查时提前退出，不再发起新请求；5) limit 用 Math.max(1, ...) 兜底，防止传 0 导致没有任何 worker 启动、Promise 永久 pending。使用方式示例：fetchWithLimit(urls, 3) 或 fetchWithLimit(urls, 3, { ignoreError: true })。",
+    "pitfalls": "1. 假限流：用 urls.forEach 一次性 map 出所有 Promise 再用 Promise.all，或者只是把 fetch 包在 setTimeout 里，实际上请求已经全部发出去了；2. 顺序错乱：用 results.push(await fetch(url)) 按完成顺序收集，导致返回数组与输入下标对不上；3. 只写 try/catch 不处理「整体 reject」后仍在飞行的 Promise，产生 UnhandledPromiseRejection 或多余的网络请求；4. 忽略边界：limit 为 0/负数时 worker 数为 0、Promise 永远不 resolve，或空数组时发生死等。",
+    "followup": "1. 如果要支持请求超时和失败重试（比如每个 URL 最多重试 2 次），这个结构要怎么改造？2. 如果某个请求失败需要立刻中止其他在途请求，怎么结合 AbortController 实现真正的取消？3. 如果输入不是固定数组而是不断产生的异步迭代器（任务流），如何改成流式的并发度受限管道（async generator / 信号量模型）？"
   },
-  "date": "2026-12-31",
-  "role": "DevOps工程师",
-  "practice_url": "https://github.com/donnemartin/system-design-primer"
+  "date": "2027-01-01",
+  "role": "前端工程师",
+  "practice_url": "https://leetcode.cn/problemset/"
 }

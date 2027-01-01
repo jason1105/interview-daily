@@ -1,5 +1,12 @@
 [
   {
+    "date": "2027-01-01",
+    "role": "前端工程师",
+    "question": "请手写一个并发控制函数 fetchWithLimit(urls, limit)，要求同时发起的请求数不超过 limit，全部完成后返回的数组顺序与 urls 输…",
+    "type": "算法",
+    "difficulty": "中等"
+  },
+  {
     "date": "2026-12-31",
     "role": "DevOps工程师",
     "question": "请设计一个在 Kubernetes 环境下实现零停机部署（Zero-Downtime Deployment）的 CI/CD 流水线。要求支持下述两种发布策略：蓝…",
